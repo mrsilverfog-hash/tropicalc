@@ -527,6 +527,10 @@ public final class ObservationCollector {
                 joueurSalaison = true;
             }
             if (coup.proprietaire() != null) {
+                if (!coup.proprietaire().equalsIgnoreCase(nomAdversaireCourant)) {
+                    META_ESPECE.clear();
+                    SPREAD_CLE.clear();
+                }
                 nomAdversaireCourant = coup.proprietaire();
             }
             coupVerrouAdversaire = coup.showdownId();
@@ -2156,6 +2160,18 @@ public final class ObservationCollector {
                         noterBilan("donné " + cd.especeAttaquant + " " + cd.idCoup + (cd.impactPrescience ? " (impact)" : "")
                             + " -> " + cd.especeDefenseur + (cd.crit ? " critique" : ""), perte, r, cd.ko);
                     }
+                    if (!r.immunise && coupsFixes && !cd.crit
+                            && (cd.impactPrescience || !PUISSANCE_NON_MODELISEE.contains(cd.idCoup))) {
+                        boolean phys = physique || "psyshock".equals(cd.idCoup) || "psystrike".equals(cd.idCoup)
+                            || "secretsword".equals(cd.idCoup);
+                        double margeMeta = Math.max(1.5, r.pourcentageMax * 0.05);
+                        // Je fais plus que prévu = sa défense est surestimée (-1)
+                        int sens = perte > r.pourcentageMax + margeMeta ? -1
+                            : (!cd.ko && perte < r.pourcentageMin - margeMeta ? 1 : 0);
+                        if (!cd.ko || sens != 0) {
+                            noterStatMesuree(def.getEspece(), phys ? Stat.DEFENSE : Stat.DEFENSE_SPE, sens, log);
+                        }
+                    }
                     if (!r.immunise && !cd.ko && coupsFixes) {
                         if (perte > r.pourcentageMax + 2) log.append(" | PLUS que prévu");
                         else if (perte < r.pourcentageMin - 2) log.append(" | MOINS que prévu");
@@ -2301,7 +2317,9 @@ public final class ObservationCollector {
                 com.tropimon.tropicalc.calc.Nature.HARDI, com.tropimon.tropicalc.calc.Nature.NAIF};
 
         // Estimation SANS facteur déjà appliqué (base commune à toutes les mesures)
-        Pokemon brut = def.copieAvecEvNature(Map.of(), null);
+        // (set Smogon n°1 : les facteurs restent comparables quelle que soit
+        // la répartition retenue ensuite, et d'un combat à l'autre)
+        Pokemon brut = brutSmogonTop(def);
         double resistanceEstimee = (double) brut.getPvMax() * brut.getStatCalculee(statDef);
         double meilleure = chercherResistance(cd, def, def.getTalent(), capacite, perte, statDef, natures, plus);
         if (Double.isNaN(meilleure)) {
@@ -2411,23 +2429,24 @@ public final class ObservationCollector {
 
     /** Facteur appliqué à sa défense (1.0 = aucun), une fois établi et cohérent. */
     private static double facteurDefensif(String espece, Stat stat) {
-        if (!DEFENSIFS_ACTIFS.contains(espece)) return 1.0;
-        Double plafond = PLAFONDS_DEFENSIFS.getOrDefault(espece, Map.of()).get(stat);
-        Double plancher = PLANCHERS_DEFENSIFS.getOrDefault(espece, Map.of()).get(stat);
+        boolean actif = DEFENSIFS_ACTIFS.contains(espece);
+        Double plafond = actif ? PLAFONDS_DEFENSIFS.getOrDefault(espece, Map.of()).get(stat) : null;
+        Double plancher = actif ? PLANCHERS_DEFENSIFS.getOrDefault(espece, Map.of()).get(stat) : null;
         if (plafond != null && plancher != null) return 1.0;   // incohérent
         if (plafond != null) return plafond;
         if (plancher != null) return plancher;
-        return 1.0;
+        return facteurMeta(espece, stat);
     }
 
     /** "moins résistant que prévu : DéfSpé x0,85" (ou plus), null si rien d'établi. */
     public static String getFacteurDefensifTexte(String espece) {
         StringBuilder sb = new StringBuilder();
         for (Stat st : new Stat[]{Stat.DEFENSE, Stat.DEFENSE_SPE}) {
-            double f = facteurDefensif(espece, st);
-            if (f == 1.0) continue;
+            double f = facteurEffectif(espece, st);
+            if (Math.abs(f - 1.0) <= 0.03) continue;
             if (sb.length() > 0) sb.append(", ");
-            sb.append(f < 1 ? "moins" : "plus").append(" résistant que prévu : ")
+            sb.append(metaEnUsage(espece, st) != 1.0 ? "méta Tropimon, " : "")
+                .append(f < 1 ? "moins" : "plus").append(" résistant que prévu : ")
                 .append(st == Stat.DEFENSE ? "Déf" : "DéfSpé").append(" x")
                 .append(String.format(java.util.Locale.FRANCE, "%.2f", f));
         }
@@ -2669,7 +2688,7 @@ public final class ObservationCollector {
         String espece = cr.especeAttaquant;
         // Stat de l'estimation SANS plafond déjà appliqué (base commune à
         // toutes les mesures)
-        int statEstimee = (int) Math.round(estime.getStatCalculee(statAtk) / plafondOffensif(espece, statAtk));
+        int statEstimee = brutSmogonTop(estime).getStatCalculee(statAtk);
         if (statEstimee <= 0) return;
         String objet = estime.getObjet() != null ? estime.getObjet() : StatHypothesis.AUCUN;
         String talent = estime.getTalent() != null ? estime.getTalent() : StatHypothesis.AUCUN;
@@ -2737,17 +2756,197 @@ public final class ObservationCollector {
         if (plafond != null && plancher != null) return 1.0;
         if (plafond != null) return plafond;
         if (plancher != null) return plancher;
-        return 1.0;
+        return facteurMeta(espece, stat);
+    }
+
+    // --- Méta Tropimon par espèce + répartition Smogon retenue ---
+    private static final Map<String, Map<Stat, Double>> META_ESPECE = new HashMap<>();
+    private static final Set<String> META_ANNULE = new HashSet<>();
+    /** Stats adverses mesurées sur un coup valide ce combat (dedans ou non). */
+    private static final Map<String, Set<Stat>> STATS_MESUREES = new HashMap<>();
+    private static final Map<String, String> SPREAD_CLE = new HashMap<>();
+    private static final Map<String, SmogonDataLoader.ParsedSpread> SPREAD_CHOISI = new HashMap<>();
+    private static final Map<String, Map<Stat, Double>> FACTEURS_EFFECTIFS = new HashMap<>();
+    private static final Set<String> TALENTS_VITESSE = Set.of("swiftswim", "chlorophyll", "sandrush",
+        "slushrush", "surgesurfer", "quickfeet", "unburden");
+
+    /**
+     * Écart au set Smogon retrouvé chez plusieurs autres joueurs pour cette
+     * espèce (Volcaropod : AtqSpé x0,85 partout sur Tropimon). Sert de point
+     * de départ tant que rien n'est mesuré contre CE joueur ; abandonné au
+     * premier coup qui le contredit. 1.0 = rien.
+     */
+    private static double facteurMeta(String espece, Stat stat) {
+        if (espece == null || nomAdversaireCourant == null) return 1.0;
+        if (META_ANNULE.contains(espece + "|" + stat)) return 1.0;
+        Map<Stat, Double> meta = META_ESPECE.get(espece);
+        if (meta == null) {
+            meta = new HashMap<>();
+            try {
+                ScoutingStore.Faits propre = ScoutingStore.get(nomAdversaireCourant, espece);
+                StringBuilder log = new StringBuilder();
+                for (Map.Entry<String, double[]> e : ScoutingStore.metaEspece(espece, nomAdversaireCourant).entrySet()) {
+                    // Déjà mesurée chez ce joueur sans écart retenu : son set colle à Smogon
+                    if (propre != null && propre.statsVues != null && propre.statsVues.contains(e.getKey())) continue;
+                    Stat st = Stat.valueOf(e.getKey());
+                    meta.put(st, e.getValue()[0]);
+                    log.append(' ').append(st).append(" x").append(String.format(java.util.Locale.ROOT, "%.2f", e.getValue()[0]))
+                        .append(" (").append((int) e.getValue()[1]).append(" joueurs)");
+                }
+                if (log.length() > 0) MessageDebugLogger.analyse("MÉTA " + espece + " : écart habituel sur Tropimon repris :" + log);
+            } catch (Exception ignored) {
+            }
+            META_ESPECE.put(espece, meta);
+        }
+        return meta.getOrDefault(stat, 1.0);
+    }
+
+    /** Le méta sert-il en ce moment pour cette stat (rien de mesuré contre ce joueur) ? */
+    private static double metaEnUsage(String espece, Stat stat) {
+        boolean off = stat == Stat.ATTAQUE || stat == Stat.ATTAQUE_SPE;
+        double f = off ? plafondOffensif(espece, stat) : facteurDefensif(espece, stat);
+        double m = facteurMeta(espece, stat);
+        return m != 1.0 && f == m ? m : 1.0;
+    }
+
+    /**
+     * Coup valide mesuré sur cette stat adverse. sens : +1 mon estimation de
+     * la stat est trop basse, -1 trop haute, 0 dans la fourchette. Le méta
+     * est abandonné s'il allait dans le sens contraire.
+     */
+    private static void noterStatMesuree(String espece, Stat stat, int sens, StringBuilder log) {
+        if (espece == null) return;
+        double m = metaEnUsage(espece, stat);
+        STATS_MESUREES.computeIfAbsent(espece, k -> new HashSet<>()).add(stat);
+        if (m != 1.0 && ((m < 1 && sens > 0) || (m > 1 && sens < 0))) {
+            META_ANNULE.add(espece + "|" + stat);
+            SPREAD_CLE.remove(espece);
+            log.append(" | méta Tropimon (x").append(String.format(java.util.Locale.ROOT, "%.2f", m))
+                .append(") contredit : abandonné pour ce combat");
+        }
+    }
+
+    private static Pokemon squelette(Pokemon base, SmogonDataLoader.ParsedSpread s) {
+        Pokemon.Builder b = Pokemon.builder(base.getEspece(), base.getNiveau(), base.getType1(), base.getType2());
+        for (Stat st : Stat.values()) b.statBase(st, base.getStatBase(st));
+        b.ev(Stat.PV, s.hpEv());
+        b.ev(Stat.ATTAQUE, s.atkEv());
+        b.ev(Stat.DEFENSE, s.defEv());
+        b.ev(Stat.ATTAQUE_SPE, s.spaEv());
+        b.ev(Stat.DEFENSE_SPE, s.spdEv());
+        b.ev(Stat.VITESSE, s.speEv());
+        b.nature(ShowdownIdMapper.nature(s.natureShowdownId()));
+        return b.build();
+    }
+
+    /** Le même Pokémon avec le set Smogon n°1, sans correction : base commune des mesures. */
+    private static Pokemon brutSmogonTop(Pokemon estime) {
+        try {
+            SmogonDataLoader.SmogonPokemonData sm = SmogonDataLoader.getDonnees(estime.getEspece());
+            if (sm != null && !sm.topSpreads().isEmpty()) {
+                SmogonDataLoader.ParsedSpread t = sm.topSpreads().get(0);
+                Map<Stat, Integer> evs = new HashMap<>();
+                evs.put(Stat.PV, t.hpEv());
+                evs.put(Stat.ATTAQUE, t.atkEv());
+                evs.put(Stat.DEFENSE, t.defEv());
+                evs.put(Stat.ATTAQUE_SPE, t.spaEv());
+                evs.put(Stat.DEFENSE_SPE, t.spdEv());
+                evs.put(Stat.VITESSE, t.speEv());
+                return estime.copieAvecEvNature(evs, ShowdownIdMapper.nature(t.natureShowdownId()));
+            }
+        } catch (Exception ignored) {
+        }
+        return estime.copieAvecEvNature(Map.of(), null);
+    }
+
+    /**
+     * Répartition Smogon (nature + EV) retenue : la plus jouée qui reste
+     * compatible avec TOUT ce qui est établi - vitesse observée (plus rapide
+     * ou plus lent que moi), stats offensives et résistances mesurées, méta.
+     * Avant, le set n°1 était gardé et chaque stat corrigée à part : un
+     * adversaire vu plus lent que prévu gardait ses PV et ses défenses de
+     * set rapide. Sans contrainte, ou si aucune répartition ne colle : n°1.
+     */
+    private static SmogonDataLoader.ParsedSpread choisirSpread(Pokemon base, SmogonDataLoader.SmogonPokemonData smogon) {
+        List<SmogonDataLoader.ParsedSpread> l = smogon.topSpreads();
+        SmogonDataLoader.ParsedSpread top = l.get(0);
+        String espece = base.getEspece();
+        if (l.size() < 2) return top;
+        int vMin = getVitesseMinObservee(espece), vMax = getVitesseMaxObservee(espece);
+        Stat[] stats = {Stat.ATTAQUE, Stat.ATTAQUE_SPE, Stat.DEFENSE, Stat.DEFENSE_SPE};
+        double[] f = {plafondOffensif(espece, Stat.ATTAQUE), plafondOffensif(espece, Stat.ATTAQUE_SPE),
+            facteurDefensif(espece, Stat.DEFENSE), facteurDefensif(espece, Stat.DEFENSE_SPE)};
+        boolean mouchoir = "Mouchoir Choix".equals(OBJETS_CONFIRMES.get(espece)) && !OBJETS_RETIRES.contains(espece);
+        String cle = vMin + "|" + vMax + "|" + f[0] + "|" + f[1] + "|" + f[2] + "|" + f[3] + "|" + mouchoir
+            + "|" + base.getNiveau() + "|" + l.size() + "|" + top.natureShowdownId() + top.speEv();
+        if (cle.equals(SPREAD_CLE.get(espece))) {
+            SmogonDataLoader.ParsedSpread deja = SPREAD_CHOISI.get(espece);
+            return deja != null && l.contains(deja) ? deja : top;
+        }
+        SmogonDataLoader.ParsedSpread choisi = top;
+        boolean contrainte = vMin > 0 || vMax < Integer.MAX_VALUE || f[0] != 1.0 || f[1] != 1.0 || f[2] != 1.0 || f[3] != 1.0;
+        if (contrainte) {
+            Pokemon pTop = squelette(base, top);
+            boolean talentVitesse = false;
+            for (String id : talentsBrutsPossibles(base)) if (TALENTS_VITESSE.contains(id)) talentVitesse = true;
+            for (SmogonDataLoader.ParsedSpread s : l) {
+                Pokemon p = squelette(base, s);
+                int vit = (int) (p.getStatCalculee(Stat.VITESSE) * (mouchoir ? 1.5 : 1.0));
+                if (vMin > 0 && !talentVitesse && vit < vMin) continue;
+                if (vMax < Integer.MAX_VALUE && vit > vMax) continue;
+                boolean ok = true;
+                for (int i = 0; i < 4 && ok; i++) {
+                    if (f[i] == 1.0) continue;
+                    double cible, valeur;
+                    if (i < 2) {
+                        cible = pTop.getStatCalculee(stats[i]) * f[i];
+                        valeur = p.getStatCalculee(stats[i]);
+                    } else {
+                        cible = (double) pTop.getPvMax() * pTop.getStatCalculee(stats[i]) * f[i];
+                        valeur = (double) p.getPvMax() * p.getStatCalculee(stats[i]);
+                    }
+                    double ratio = valeur / cible;
+                    // « au plus » (f < 1) : la vraie valeur est entre -15 % (jet) et la borne ; « au moins » : l'inverse
+                    ok = f[i] < 1 ? ratio >= 0.83 && ratio <= 1.05 : ratio >= 0.95 && ratio <= 1.20;
+                }
+                if (ok) {
+                    choisi = s;
+                    break;
+                }
+            }
+        }
+        SmogonDataLoader.ParsedSpread avant = SPREAD_CHOISI.put(espece, choisi);
+        SPREAD_CLE.put(espece, cle);
+        if (choisi != avant && (choisi != top || avant != null)) {
+            MessageDebugLogger.analyse("SET " + espece + " : répartition Smogon " + (choisi == top ? "n°1 reprise"
+                : "n°" + (l.indexOf(choisi) + 1) + " retenue (" + choisi.natureShowdownId() + " " + choisi.hpEv() + "/"
+                    + choisi.atkEv() + "/" + choisi.defEv() + "/" + choisi.spaEv() + "/" + choisi.spdEv() + "/"
+                    + choisi.speEv() + "), compatible avec la vitesse et les dégâts observés"));
+        }
+        return choisi;
+    }
+
+    /** Répartition Smogon retenue pour cette espèce (null : pas encore calculée). */
+    public static SmogonDataLoader.ParsedSpread getSpreadRetenu(String espece) {
+        return SPREAD_CHOISI.get(espece);
+    }
+
+    /** Facteur réellement appliqué par-dessus la répartition retenue (1.0 = aucun). */
+    private static double facteurEffectif(String espece, Stat stat) {
+        Map<Stat, Double> m = FACTEURS_EFFECTIFS.get(espece);
+        if (m != null && m.containsKey(stat)) return m.get(stat);
+        return stat == Stat.ATTAQUE || stat == Stat.ATTAQUE_SPE ? plafondOffensif(espece, stat) : facteurDefensif(espece, stat);
     }
 
     /** "moins offensif que prévu : Atq x0,80" (ou plus), null si rien d'établi. */
     public static String getPlafondOffensifTexte(String espece) {
         StringBuilder sb = new StringBuilder();
         for (Stat st : new Stat[]{Stat.ATTAQUE, Stat.ATTAQUE_SPE}) {
-            double f = plafondOffensif(espece, st);
-            if (f == 1.0) continue;
+            double f = facteurEffectif(espece, st);
+            if (Math.abs(f - 1.0) <= 0.03) continue;
             if (sb.length() > 0) sb.append(", ");
-            sb.append(f < 1 ? "moins" : "plus").append(" offensif que prévu : ")
+            sb.append(metaEnUsage(espece, st) != 1.0 ? "méta Tropimon, " : "")
+                .append(f < 1 ? "moins" : "plus").append(" offensif que prévu : ")
                 .append(st == Stat.ATTAQUE ? "Atq" : "AtqSpé").append(" x")
                 .append(String.format(java.util.Locale.FRANCE, "%.2f", f));
         }
@@ -2774,7 +2973,7 @@ public final class ObservationCollector {
         boolean objetsBoostEcartes = objetConnu
             || (OBJETS_CHOIX_EXCLUS.contains(espece) && ORBE_VIE_EXCLUE.contains(espece));
         if (!objetsBoostEcartes) return;
-        int statEstimee = (int) Math.round(estime.getStatCalculee(statAtk) / plafondOffensif(espece, statAtk));
+        int statEstimee = brutSmogonTop(estime).getStatCalculee(statAtk);
         if (statEstimee <= 0) return;
         String objet = estime.getObjet() != null ? estime.getObjet() : StatHypothesis.AUCUN;
         String talent = estime.getTalent() != null ? estime.getTalent() : StatHypothesis.AUCUN;
@@ -2914,6 +3113,12 @@ public final class ObservationCollector {
 
         if (!cr.crit && !cr.multiCoups && !capacite.isMultiCoups() && !PUISSANCE_NON_MODELISEE.contains(cr.idCoup)) {
             noterBilan("reçu " + cr.especeAttaquant + " " + cr.idCoup + " -> " + cr.especeDefenseur, perte, prevu, cr.ko);
+            if (!prevu.immunise) {
+                double margeMeta = Math.max(1.5, prevu.pourcentageMax * 0.05);
+                int sens = perte > prevu.pourcentageMax + margeMeta ? 1
+                    : (!cr.ko && perte < prevu.pourcentageMin - margeMeta ? -1 : 0);
+                if (!cr.ko || sens != 0) noterStatMesuree(cr.especeAttaquant, statAtk, sens, log);
+            }
         }
 
         // --- Talent : un autre talent possible explique seul le coup ---
@@ -3629,8 +3834,15 @@ public final class ObservationCollector {
 
         String objetConfirme = OBJETS_CONFIRMES.get(espece);
 
+        SmogonDataLoader.ParsedSpread spreadTop = null, spreadChoisi = null;
         if (smogon != null && !smogon.topSpreads().isEmpty()) {
-            SmogonDataLoader.ParsedSpread top = smogon.topSpreads().get(0);
+            spreadTop = smogon.topSpreads().get(0);
+            spreadChoisi = spreadTop;
+            try {
+                spreadChoisi = choisirSpread(adversaireBase, smogon);
+            } catch (Exception ignored) {
+            }
+            SmogonDataLoader.ParsedSpread top = spreadChoisi;
             b.ev(Stat.PV, top.hpEv());
             b.ev(Stat.ATTAQUE, top.atkEv());
             b.ev(Stat.DEFENSE, top.defEv());
@@ -3734,15 +3946,34 @@ public final class ObservationCollector {
 
         // Plafond offensif mesuré sur les coups reçus (set moins offensif que
         // l'estimation) : appliqué comme correction de stat ("~" dans le HUD).
+        // Les facteurs sont exprimés par rapport au set Smogon n°1 : ramenés
+        // à la répartition retenue (qui explique souvent déjà l'écart).
+        Pokemon pTop = null, pChoisi = null;
+        if (spreadChoisi != null && spreadChoisi != spreadTop) {
+            pTop = squelette(adversaireBase, spreadTop);
+            pChoisi = squelette(adversaireBase, spreadChoisi);
+        }
+        Map<Stat, Double> effectifs = new HashMap<>();
         for (Stat st : new Stat[]{Stat.ATTAQUE, Stat.ATTAQUE_SPE}) {
             double plafond = plafondOffensif(espece, st);
+            if (plafond != 1.0 && pTop != null && pChoisi.getStatCalculee(st) > 0) {
+                plafond = plafond * pTop.getStatCalculee(st) / pChoisi.getStatCalculee(st);
+            }
+            effectifs.put(st, plafond);
             if (Math.abs(plafond - 1.0) > 0.03) b.multiplicateurStat(st, plafond);
         }
         // Résistance mesurée sur mes coups (PV x défense) : appliquée à sa défense
         for (Stat st : new Stat[]{Stat.DEFENSE, Stat.DEFENSE_SPE}) {
             double f = facteurDefensif(espece, st);
+            if (f != 1.0 && pTop != null) {
+                f = f * ((double) pTop.getPvMax() * pTop.getStatCalculee(st))
+                    / ((double) pChoisi.getPvMax() * pChoisi.getStatCalculee(st));
+                if (Math.abs(f - 1.0) <= 0.03) f = 1.0;
+            }
+            effectifs.put(st, f);
             if (f != 1.0) b.multiplicateurStat(st, f);
         }
+        FACTEURS_EFFECTIFS.put(espece, effectifs);
 
         // Correction par observation : DÉSACTIVÉE temporairement — mesure
         // de bord peu fiable, écrasait des dégâts corrects (retour utilisateur).
@@ -4142,6 +4373,11 @@ public final class ObservationCollector {
         }
         verifierChangementDeCombat();
         BattleStateTracker.detecterFormat();
+        // Pseudo adverse dès le début (avant, connu seulement à sa première
+        // attaque : sets retenus et méta appliqués trop tard)
+        if (nomAdversaireCourant == null && BattleStateTracker.getNomAdversaireDetecte() != null) {
+            nomAdversaireCourant = BattleStateTracker.getNomAdversaireDetecte();
+        }
         etatVide = false;
         // Sets Smogon de double (VGC / Doubles OU) pendant un combat double
         try {
@@ -5063,6 +5299,13 @@ public final class ObservationCollector {
         return r;
     }
 
+    private static Set<String> nomsStats(Set<Stat> s) {
+        if (s == null || s.isEmpty()) return null;
+        Set<String> r = new HashSet<>();
+        for (Stat st : s) r.add(st.name());
+        return r;
+    }
+
     private static Map<String, Double> enNoms(Map<Stat, Double> m) {
         if (m == null || m.isEmpty()) return null;
         Map<String, Double> r = new HashMap<>();
@@ -5135,6 +5378,8 @@ public final class ObservationCollector {
         PLANCHERS_ACTIFS.remove(espece);
         VITESSES_MIN_OBSERVEES.remove(espece);
         VITESSES_MAX_OBSERVEES.remove(espece);
+        STATS_MESUREES.remove(espece);
+        SPREAD_CLE.remove(espece);
         LinkedHashSet<String> coups = COUPS_ADVERSAIRE.get(espece);
         Set<String> vues = CAPACITES_VUES_CE_COMBAT.get(espece);
         if (coups != null) coups.removeIf(c -> !vues.contains(c));
@@ -5633,7 +5878,11 @@ public final class ObservationCollector {
             especes.addAll(PLANCHERS_ACTIFS);
             especes.addAll(VITESSES_MIN_OBSERVEES.keySet());
             especes.addAll(VITESSES_MAX_OBSERVEES.keySet());
+            especes.addAll(STATS_MESUREES.keySet());
+            // Combat random lu par TropiCalc : ses sets n'ont rien à voir, rien à retenir
+            boolean random = Boolean.TRUE.equals(BattleStateTracker.estFormatRandom());
             for (String esp : especes) {
+                if (random) break;
                 if (SETS_OUBLIES.contains(esp)) ScoutingStore.oublier(nomAdversaireCourant, esp);
                 Integer vMax = VITESSES_MAX_OBSERVEES.get(esp);
                 ScoutingStore.enregistrerStats(nomAdversaireCourant, esp,
@@ -5642,7 +5891,8 @@ public final class ObservationCollector {
                     PLAFONDS_ACTIFS.contains(esp) ? enNoms(PLAFONDS_OFFENSIFS.get(esp)) : null,
                     PLANCHERS_ACTIFS.contains(esp) ? enNoms(PLANCHERS_OFFENSIFS.get(esp)) : null,
                     VITESSES_MIN_OBSERVEES.get(esp),
-                    vMax != null && vMax < Integer.MAX_VALUE ? vMax : null);
+                    vMax != null && vMax < Integer.MAX_VALUE ? vMax : null,
+                    nomsStats(STATS_MESUREES.get(esp)));
                 ScoutingStore.enregistrer(nomAdversaireCourant, esp,
                     OBJETS_CONFIRMES.get(esp) != null ? OBJETS_CONFIRMES.get(esp) : OBJETS_PERDUS_CONNUS.get(esp),
                     TALENTS_CONFIRMES.get(esp),
@@ -5721,6 +5971,12 @@ public final class ObservationCollector {
         OBJETS_RETIRES.clear();
         VITESSES_MIN_OBSERVEES.clear();
         VITESSES_MAX_OBSERVEES.clear();
+        META_ESPECE.clear();
+        META_ANNULE.clear();
+        STATS_MESUREES.clear();
+        SPREAD_CLE.clear();
+        SPREAD_CHOISI.clear();
+        FACTEURS_EFFECTIFS.clear();
         OBSERVATIONS_VITESSE.clear();
         BoostTracker.reinitialiser();
         TypeTracker.reinitialiser();

@@ -253,6 +253,13 @@ public final class BattleStateTracker {
      * Pokémon a son niveau (78 à 98), en classé toute l'équipe est au même
      * niveau. Gardé après la fin du combat pour le bilan.
      */
+    /** Pseudo du joueur adverse, connu dès le début du combat (null sinon). */
+    private static String nomAdversaireDetecte = null;
+
+    public static String getNomAdversaireDetecte() {
+        return CobblemonClient.INSTANCE.getBattle() == combatFormatDetecte ? nomAdversaireDetecte : null;
+    }
+
     public static Boolean estFormatRandom() {
         return formatRandom;
     }
@@ -272,6 +279,7 @@ public final class BattleStateTracker {
             }
             if (n == 0) return;
             combatFormatDetecte = battle;
+            nomAdversaireDetecte = null;
             // Seulement contre un autre joueur : sauvage ou dresseur PNJ
             // (niveaux variés aussi) ne doivent rien changer
             boolean contreJoueur = false;
@@ -279,7 +287,13 @@ public final class BattleStateTracker {
             for (var side : battle.getSides()) {
                 for (ClientBattleActor autre : side.getActors()) {
                     if (autre == acteur || autre.getUuid() == null) continue;
-                    if (reseau != null && reseau.getPlayerListEntry(autre.getUuid()) != null) contreJoueur = true;
+                    if (reseau != null && reseau.getPlayerListEntry(autre.getUuid()) != null) {
+                        contreJoueur = true;
+                        try {
+                            nomAdversaireDetecte = reseau.getPlayerListEntry(autre.getUuid()).getProfile().getName();
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
             }
             if (!contreJoueur) {

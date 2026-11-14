@@ -739,6 +739,12 @@ public final class CalcOverlay implements HudRenderCallback {
             // assez resserrés pour trancher).
             SmogonDataLoader.ParsedSpread top = smogon.topSpreads().get(0);
             boolean deduitParObservation = false;
+            // Répartition retenue d'après la vitesse et les dégâts observés
+            SmogonDataLoader.ParsedSpread retenu = ObservationCollector.getSpreadRetenu(especeAdv);
+            if (retenu != null && retenu != top && smogon.topSpreads().contains(retenu)) {
+                top = retenu;
+                deduitParObservation = true;
+            }
             boolean aUneObservation = profil != null && profil.getNbObservations() > 0;
             boolean aUneVitesseObservee = ObservationCollector.getVitesseMinObservee(especeAdv) > 0;
             if (ObservationCollector.PROFIL_ANCIEN_ACTIF && profil != null && (aUneObservation || aUneVitesseObservee)) {

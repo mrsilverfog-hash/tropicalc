@@ -31,6 +31,8 @@ public final class ScoutingStore {
         // capacité hors du set connu apparaît (nouveau set).
         public Map<String, Double> defPlafonds, defPlanchers, offPlafonds, offPlanchers;
         public Integer vitMin, vitMax;
+        /** Stats (nom de Stat) mesurées au moins une fois sur un coup valide. */
+        public Set<String> statsVues;
     }
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -229,7 +231,7 @@ public final class ScoutingStore {
     public static synchronized void enregistrerStats(String joueur, String espece,
                                                      Map<String, Double> defPlafonds, Map<String, Double> defPlanchers,
                                                      Map<String, Double> offPlafonds, Map<String, Double> offPlanchers,
-                                                     Integer vitMin, Integer vitMax) {
+                                                     Integer vitMin, Integer vitMax, Set<String> statsVues) {
         if (joueur == null || espece == null) return;
         Faits f = charger()
             .computeIfAbsent(joueur.toLowerCase(), k -> new HashMap<>())
@@ -246,7 +248,62 @@ public final class ScoutingStore {
         }
         f.vitMin = min;
         f.vitMax = max;
+        if (statsVues != null && !statsVues.isEmpty()) {
+            if (f.statsVues == null) f.statsVues = new LinkedHashSet<>();
+            f.statsVues.addAll(statsVues);
+        }
         sauvegarder();
+    }
+
+    /**
+     * Méta Tropimon d'une espèce : pour chaque stat, l'écart au set Smogon
+     * n°1 retrouvé chez plusieurs AUTRES joueurs (au moins 2, et 60 % de ceux
+     * chez qui la stat a été mesurée). Valeur prudente : la médiane des
+     * écarts du même sens (la plus proche de 1 s'ils sont en nombre pair).
+     * Clé = nom de Stat, valeur = {facteur, nombre de joueurs concordants}.
+     */
+    public static synchronized Map<String, double[]> metaEspece(String espece, String joueurCourant) {
+        Map<String, double[]> r = new HashMap<>();
+        if (espece == null) return r;
+        String courant = joueurCourant == null ? "" : joueurCourant.toLowerCase();
+        Map<String, java.util.List<Double>> valeurs = new HashMap<>();
+        for (Map.Entry<String, Map<String, Faits>> e : charger().entrySet()) {
+            if (e.getKey().equals(courant)) continue;
+            Faits f = e.getValue().get(espece);
+            if (f == null) continue;
+            for (String stat : new String[]{"ATTAQUE", "ATTAQUE_SPE", "DEFENSE", "DEFENSE_SPE"}) {
+                boolean off = stat.startsWith("ATTAQUE");
+                Map<String, Double> plafonds = off ? f.offPlafonds : f.defPlafonds;
+                Map<String, Double> planchers = off ? f.offPlanchers : f.defPlanchers;
+                Double pf = plafonds == null ? null : plafonds.get(stat);
+                Double pc = planchers == null ? null : planchers.get(stat);
+                Double v;
+                if (pf != null && pc != null) v = null;   // mesures contradictoires
+                else if (pf != null) v = pf;
+                else if (pc != null) v = pc;
+                else v = f.statsVues != null && f.statsVues.contains(stat) ? Double.valueOf(1.0) : null;
+                if (v != null) valeurs.computeIfAbsent(stat, k -> new java.util.ArrayList<>()).add(v);
+            }
+        }
+        for (Map.Entry<String, java.util.List<Double>> e : valeurs.entrySet()) {
+            java.util.List<Double> moins = new java.util.ArrayList<>(), plus = new java.util.ArrayList<>();
+            for (double v : e.getValue()) {
+                if (v < 0.95) moins.add(v);
+                else if (v > 1.05) plus.add(v);
+            }
+            java.util.List<Double> cote = moins.size() >= plus.size() ? moins : plus;
+            int n = e.getValue().size();
+            if (cote.size() < 2 || cote.size() < 0.6 * n) continue;
+            java.util.Collections.sort(cote);
+            double facteur;
+            if (cote.size() % 2 == 1) facteur = cote.get(cote.size() / 2);
+            else {
+                double a = cote.get(cote.size() / 2 - 1), b = cote.get(cote.size() / 2);
+                facteur = Math.abs(a - 1) < Math.abs(b - 1) ? a : b;
+            }
+            r.put(e.getKey(), new double[]{facteur, cote.size()});
+        }
+        return r;
     }
 
     private static Map<String, Double> fusionner(Map<String, Double> ancien, Map<String, Double> nouveau) {

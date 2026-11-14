@@ -223,7 +223,7 @@ public final class SmogonDataLoader {
             JsonObject pkData = entree.getValue().getAsJsonObject();
             List<String> topItems = extraireTop(pkData.getAsJsonObject("Items"), 5);
             List<String> topAbilities = extraireTop(pkData.getAsJsonObject("Abilities"), 5);
-            List<ParsedSpread> topSpreads = extraireSpreads(pkData.getAsJsonObject("Spreads"), 5);
+            List<ParsedSpread> topSpreads = extraireSpreads(pkData.getAsJsonObject("Spreads"), 10);
             List<String> topMoves = extraireTop(pkData.getAsJsonObject("Moves"), 5);
             double topItemFraction = fractionDuTop(pkData.getAsJsonObject("Items"));
             cible.put(nomPokemon, new SmogonPokemonData(topItems, topAbilities, topSpreads, topMoves, topItemFraction));
