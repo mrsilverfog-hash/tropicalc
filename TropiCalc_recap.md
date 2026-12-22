@@ -59,14 +59,13 @@ Ces confirmations priment sur les heuristiques et sur le scouting d'un combat pr
 
 ---
 
-## 4. Set estimé — sélection dynamique parmi le top 3 Smogon
+## 4. Set estimé — répartition Smogon choisie d'après ce qu'on voit
 
-Au lieu d'afficher systématiquement le spread #1, le mod teste les 3 spreads Smogon les plus populaires contre les plages EV déjà narrowées et l'ordre d'action observé (`spreadPlusProbable`), et affiche le premier qui reste cohérent :
-- Un spread est éliminé si un de ses 4 EV offensifs/défensifs sort de la plage narrowée, si sa nature est incompatible avec les flags boostée/neutre/baissée déjà déduits, **ou** si la vitesse qu'il impliquerait est inférieure à la vitesse minimale garantie par l'ordre d'action (cross-check ajouté en réutilisant `VITESSES_MIN_OBSERVEES`, déjà existant).
-- Repli sur le spread #1 si aucune observation, ou si aucun des 3 ne reste cohérent.
-- Indicateur visuel : la ligne change de couleur (teinte des faits confirmés) quand le spread affiché diffère du #1 par défaut.
-
-**Plages EV resserrées à la source** : `calculerPlagesEV` ignore désormais les spreads dont le poids est inférieur à 15% du spread le plus populaire — un set marginal à 2-3% d'usage n'élargit plus la plage jusqu'à 0 EV. Les candidats objets pour le narrowing DÉFENSIF utilisent aussi les objets top Smogon (intersectés avec la liste défensive), plus seulement la liste générique — asymétrie avec le côté offensif corrigée.
+`calc/EstimationSet.java` (calcul pur, testé par `EstimationSetTest`), appelé par `ObservationCollector.choisirSpread`. Point de départ : le set Smogon n°1. Parmi les 25 répartitions les plus jouées, on garde la plus populaire qui colle à tout ; si aucune ne colle, celle qui s'en écarte le moins.
+- **Dégâts** : chaque coup valide (reçu ou donné, hors K.O., critique, puissance non modélisée) donne l'intervalle de stat qui l'explique, croisé avec les coups précédents (`INTERVALLES`, en proportion du set n°1, PV x défense pour les défenses). Ignoré si un objet offensif/défensif reste possible ou si aucun EV ne l'explique. Deux contradictions dans le combat : stat laissée de côté. Si la répartition retenue sort de l'intervalle, sa stat est ramenée à la borne. Log : « EV : Atq x1.05 à x1.16 du set n°1 ».
+- **Attaques vues** : que du physique (ou que du spécial) écarte les répartitions opposées ; utilitaires (Demi-Tour, Sabotage...) ignorées. 4 attaques connues : plus aucune attaque supposée affichée.
+- **Vitesse** : ordre d'action (plancher / plafond).
+- **Niveau 50 / 100** : les vitesses retenues entre combats portent leur niveau (`vitNiveau`) et sont traduites à celui du combat. Anciennes vitesses sans niveau : ignorées. Les dégâts sont en proportion, donc valables aux deux niveaux.
 
 ---
 

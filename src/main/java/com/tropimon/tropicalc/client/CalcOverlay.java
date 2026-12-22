@@ -521,8 +521,8 @@ public final class CalcOverlay implements HudRenderCallback {
         for (MoveTemplate t : coupsReveles) reveleIds.add(t.getName());
 
         List<MoveTemplate> aAfficher = new ArrayList<>(coupsReveles);
-        // Jeu complet copié par mon Métamorph : rien à supposer
-        if (smogon != null && !ObservationCollector.coupsAdversaireComplets(especeAdv)) {
+        // Jeu complet (4 attaques vues, ou copié par mon Métamorph) : rien à supposer
+        if (smogon != null && reveleIds.size() < 4 && !ObservationCollector.coupsAdversaireComplets(especeAdv)) {
             for (String moveId : smogon.topMovesShowdownId()) {
                 // Apprise seulement par œuf / tuteur : pas sur Tropimon
                 if (BattleStateTracker.seulementOeufOuTuteur(especeAdv, moveId)) continue;
@@ -1194,7 +1194,7 @@ public final class CalcOverlay implements HudRenderCallback {
     static List<String> capacitesProbables(String espece) {
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         for (MoveTemplate t : ObservationCollector.getCoupsAdversaireReveles(espece)) ids.add(t.getName());
-        if (ObservationCollector.coupsAdversaireComplets(espece)) return new ArrayList<>(ids);
+        if (ids.size() >= 4 || ObservationCollector.coupsAdversaireComplets(espece)) return new ArrayList<>(ids);
         SmogonDataLoader.SmogonPokemonData smogon = SmogonDataLoader.getDonnees(espece);
         if (smogon != null) {
             for (String id : smogon.topMovesShowdownId()) {

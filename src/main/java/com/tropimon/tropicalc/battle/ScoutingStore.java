@@ -31,6 +31,10 @@ public final class ScoutingStore {
         // capacité hors du set connu apparaît (nouveau set).
         public Map<String, Double> defPlafonds, defPlanchers, offPlafonds, offPlanchers;
         public Integer vitMin, vitMax;
+        /** Niveau auquel ces vitesses ont été vues ; absent = ancienne donnée, ignorée. */
+        public Integer vitNiveau;
+        /** Stats déduites des dégâts, par rapport au set Smogon n°1 (clé = nom de Stat). */
+        public Map<String, Double> intBas, intHaut;
         /** Stats (nom de Stat) mesurées au moins une fois sur un coup valide. */
         public Set<String> statsVues;
     }
@@ -231,7 +235,8 @@ public final class ScoutingStore {
     public static synchronized void enregistrerStats(String joueur, String espece,
                                                      Map<String, Double> defPlafonds, Map<String, Double> defPlanchers,
                                                      Map<String, Double> offPlafonds, Map<String, Double> offPlanchers,
-                                                     Integer vitMin, Integer vitMax, Set<String> statsVues) {
+                                                     Integer vitMin, Integer vitMax, Set<String> statsVues,
+                                                     Integer niveau) {
         if (joueur == null || espece == null) return;
         Faits f = charger()
             .computeIfAbsent(joueur.toLowerCase(), k -> new HashMap<>())
@@ -240,18 +245,36 @@ public final class ScoutingStore {
         f.defPlanchers = fusionner(f.defPlanchers, defPlanchers);
         f.offPlafonds = fusionner(f.offPlafonds, offPlafonds);
         f.offPlanchers = fusionner(f.offPlanchers, offPlanchers);
-        Integer min = vitMin == null ? f.vitMin : f.vitMin == null ? vitMin : Integer.valueOf(Math.max(f.vitMin, vitMin));
-        Integer max = vitMax == null ? f.vitMax : f.vitMax == null ? vitMax : Integer.valueOf(Math.min(f.vitMax, vitMax));
-        if (min != null && max != null && min > max) {
-            min = vitMin;
-            max = vitMax;
+        if (vitMin != null || vitMax != null) {
+            boolean memeNiveau = f.vitNiveau != null && f.vitNiveau.equals(niveau);
+            // Autre niveau : les valeurs du combat reprennent déjà les anciennes, traduites
+            Integer ancienMin = memeNiveau ? f.vitMin : null, ancienMax = memeNiveau ? f.vitMax : null;
+            Integer min = vitMin == null ? ancienMin : ancienMin == null ? vitMin : Integer.valueOf(Math.max(ancienMin, vitMin));
+            Integer max = vitMax == null ? ancienMax : ancienMax == null ? vitMax : Integer.valueOf(Math.min(ancienMax, vitMax));
+            if (min != null && max != null && min > max) {
+                min = vitMin;
+                max = vitMax;
+            }
+            f.vitMin = min;
+            f.vitMax = max;
+            f.vitNiveau = niveau;
         }
-        f.vitMin = min;
-        f.vitMax = max;
         if (statsVues != null && !statsVues.isEmpty()) {
             if (f.statsVues == null) f.statsVues = new LinkedHashSet<>();
             f.statsVues.addAll(statsVues);
         }
+        sauvegarder();
+    }
+
+    /** Stats déduites des dégâts : ce combat a déjà croisé les anciennes, il les remplace. */
+    public static synchronized void enregistrerIntervalles(String joueur, String espece,
+                                                           Map<String, Double> bas, Map<String, Double> haut) {
+        if (joueur == null || espece == null || bas == null || bas.isEmpty()) return;
+        Faits f = charger()
+            .computeIfAbsent(joueur.toLowerCase(), k -> new HashMap<>())
+            .computeIfAbsent(espece, k -> new Faits());
+        f.intBas = fusionner(f.intBas, bas);
+        f.intHaut = fusionner(f.intHaut, haut);
         sauvegarder();
     }
 

@@ -204,8 +204,8 @@ public final class SwitchOverlayRenderer {
         for (MoveTemplate t : coupsReveles) reveleIds.add(t.getName());
 
         List<MoveTemplate> coupsAdv = new ArrayList<>(coupsReveles);
-        // Jeu complet copié par mon Métamorph : rien à supposer
-        if (smogon != null && !ObservationCollector.coupsAdversaireComplets(especeAdv)) {
+        // Jeu complet (4 attaques vues, ou copié par mon Métamorph) : rien à supposer
+        if (smogon != null && reveleIds.size() < 4 && !ObservationCollector.coupsAdversaireComplets(especeAdv)) {
             for (String moveId : smogon.topMovesShowdownId()) {
                 if (BattleStateTracker.seulementOeufOuTuteur(especeAdv, moveId)) continue;   // pas sur Tropimon
                 if (!reveleIds.contains(moveId)) {
