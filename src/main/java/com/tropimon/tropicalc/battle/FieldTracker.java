@@ -455,6 +455,8 @@ public final class FieldTracker {
     private static int toursTailwindAdversaireRestants = 0;
 
     public static boolean isTailwindJoueur() { return tailwindJoueur; }
+    /** Tours de mon Vent Arrière, celui en cours compris (0 : pas actif). */
+    public static int getToursTailwindJoueurRestants() { return toursTailwindJoueurRestants; }
 
     /** Protection=1, Mur Lumière=2, Voile Aurore=4 : pour savoir si mes écrans ont bougé pendant un tour. */
     public static int signatureEcransJoueur() {

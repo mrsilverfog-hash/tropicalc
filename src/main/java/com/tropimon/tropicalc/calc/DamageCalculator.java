@@ -780,6 +780,21 @@ public class DamageCalculator {
         return Math.max(0, v);
     }
 
+    /**
+     * Vitesse après le +1 de Turbo à la fin du tour, -1 si ce Pokémon n'a pas
+     * Turbo ou est déjà à +6. ventArriere : encore actif au tour suivant ?
+     */
+    public static int vitesseApresTurbo(Pokemon p, Field.Meteo meteo, Field.TypeTerrain terrain, boolean ventArriere) {
+        int stage = p.getStage(Stat.VITESSE);
+        if (!"Turbo".equals(p.getTalent()) || stage >= 6) return -1;
+        p.setStage(Stat.VITESSE, stage + 1);
+        try {
+            return (int) vitesseEnCombat(p, meteo, terrain, ventArriere);
+        } finally {
+            p.setStage(Stat.VITESSE, stage);
+        }
+    }
+
     /** Vitesse en combat sans Vent Arrière. */
     public static double vitesseEnCombat(Pokemon p, Field.Meteo meteo, Field.TypeTerrain terrain) {
         return vitesseEnCombat(p, meteo, terrain, false);

@@ -341,7 +341,7 @@ public final class CalcOverlay implements HudRenderCallback {
         String fleche = morphingIncertain ? "?" : egalite ? "=" : (joueurPremier ? ">" : "<");
         int couleurVitesse = morphingIncertain || egalite ? COULEUR_TEXTE : (joueurPremier ? COULEUR_REVELE : COULEUR_KO);
         String suffixe = "";   // Distorsion : pastille dans le bloc Terrain
-        String texteVitesse = String.format("Vitesse : %d%s %s %d%s", vitJoueur, plageMorphing, fleche, vitAdversaire, suffixe);
+        String texteVitesse = String.format("Vitesse : %d%s%s %s %d%s", vitJoueur, texteTurbo(joueur), plageMorphing, fleche, vitAdversaire, suffixe);
         dessinerTexte(texteVitesse, x, y, couleurVitesse);
 
         // Hypothèse Mouchoir Choix : sa vitesse x1.5 s'il en tenait un.
@@ -1213,6 +1213,15 @@ public final class CalcOverlay implements HudRenderCallback {
         } catch (Exception ignored) {
         }
         return espece;
+    }
+
+    /** " (246 +1 tour)" : ma vitesse après le Turbo de la fin du tour, vide sans ce talent. */
+    static String texteTurbo(Pokemon p) {
+        Field f = FieldTracker.construireField();
+        // Vent Arrière dans son dernier tour : il sera tombé
+        boolean ventArriere = FieldTracker.isTailwindJoueur() && FieldTracker.getToursTailwindJoueurRestants() != 1;
+        int v = DamageCalculator.vitesseApresTurbo(p, f.getMeteo(), f.getTerrain(), ventArriere);
+        return v < 0 ? "" : " (" + v + " +1 tour)";
     }
 
     private static int vitesseEffective(Pokemon p, boolean estJoueur) {

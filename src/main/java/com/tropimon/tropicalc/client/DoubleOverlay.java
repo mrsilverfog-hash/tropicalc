@@ -281,7 +281,7 @@ public final class DoubleOverlay implements HudRenderCallback {
     /** "Ordre : Pyrax ~168 › Gorythmic 120 › ..." (les vitesses adverses sont estimées). */
     private static List<Morceau> ligneOrdre(List<ActifDouble> miens, List<Pokemon> mesPokemon,
                                             List<ActifDouble> adversesBase, List<Pokemon> adverses, Field field) {
-        record Vit(String nom, int vitesse, boolean adverse) {
+        record Vit(String nom, int vitesse, boolean adverse, String turbo) {
         }
         List<Vit> v = new ArrayList<>();
         for (int i = 0; i < mesPokemon.size(); i++) {
@@ -289,7 +289,7 @@ public final class DoubleOverlay implements HudRenderCallback {
             if (p == null) continue;
             v.add(new Vit(CalcOverlay.nomEspece(p.getEspece()),
                 (int) DamageCalculator.vitesseEnCombat(p, field.getMeteo(), field.getTerrain(), FieldTracker.isTailwindJoueur()),
-                false));
+                false, CalcOverlay.texteTurbo(p)));
         }
         for (Pokemon p : adverses) {
             if (p == null) continue;
@@ -297,7 +297,7 @@ public final class DoubleOverlay implements HudRenderCallback {
             // Ordres d'action observés dans ce combat : plancher et plafond
             vit = Math.max(vit, ObservationCollector.getVitesseMinObservee(p.getEspece()));
             vit = Math.min(vit, ObservationCollector.getVitesseMaxObservee(p.getEspece()));
-            v.add(new Vit(CalcOverlay.nomEspece(p.getEspece()), vit, true));
+            v.add(new Vit(CalcOverlay.nomEspece(p.getEspece()), vit, true, ""));
         }
         boolean distorsion = FieldTracker.isDistorsion();
         v.sort((a, b) -> distorsion ? Integer.compare(a.vitesse(), b.vitesse()) : Integer.compare(b.vitesse(), a.vitesse()));
@@ -306,7 +306,7 @@ public final class DoubleOverlay implements HudRenderCallback {
         for (int i = 0; i < v.size(); i++) {
             Vit x = v.get(i);
             if (i > 0) r.add(new Morceau(" › ", COULEUR_GRIS));
-            r.add(new Morceau(x.nom() + " " + (x.adverse() ? "~" : "") + x.vitesse(), x.adverse() ? COULEUR_ADV : COULEUR_MOI));
+            r.add(new Morceau(x.nom() + " " + (x.adverse() ? "~" : "") + x.vitesse() + x.turbo(), x.adverse() ? COULEUR_ADV : COULEUR_MOI));
         }
         if (distorsion) r.add(new Morceau("  [Distorsion]", COULEUR_GRIS));
         return r;
