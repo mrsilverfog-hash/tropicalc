@@ -402,6 +402,10 @@ public final class ObservationCollector {
                 // Soin adverse de ~1/16 sans switch ni capacité de soin : Restes confirmés
                 // (Vampigraine/Vœu soignent 1/8+ et le tour d'après pour Vœu : exclus)
                 // (Restes : plus déduits des PV, le jeu les annonce)
+                // Mis K.O. avant d'agir et remplacé par un Pokémon avec plus de
+                // PV : ce n'est pas un soin, l'ordre d'action reste valable
+                // (Minotaupe contre Nidoking, 26/12 : rien n'était retenu).
+                if (coupJoueurDuTour == null) observerVitesseSansMonAction(adversaire);
                 if (coupAdversaireDuTour != null) {
                     coupAdversaireTourPrecedent = coupAdversaireDuTour.showdownId();
                 }
@@ -1603,6 +1607,15 @@ public final class ObservationCollector {
                 ? determinerAttaquant(MoveUseTracker.extraireProprietaire(args[0])) : null;
             dernierCoupEstAdverse = Boolean.TRUE.equals(adverse);
             String idCoup = args.length > 1 ? idCapaciteDepuisArgument(args[1]) : null;
+            // Il agit après avoir été touché : il a survécu au coup, un K.O.
+            // plus tard dans le tour vient d'autre chose. Combat du 26/12 :
+            // Ursaking à 4,7 % après Séisme, attaque, puis meurt de sa brûlure,
+            // noté « Séisme 63,2 % K.O. ».
+            if (adverse != null) {
+                String acteur = especeOuActif(args[0]);
+                if (adverse && coupDonne != null && memeEspece(acteur, coupDonne.especeDefenseur)) coupDonne.agiOuBlesseApres = true;
+                if (!adverse && coupRecu != null && memeEspece(acteur, coupRecu.especeDefenseur)) coupRecu.agiOuBlesseApres = true;
+            }
             if (Boolean.FALSE.equals(adverse) && coupRecu != null && idCoup != null
                     && COUPS_COUT_PV.contains(idCoup)) {
                 coupRecu.invalide = true;
@@ -1677,6 +1690,7 @@ public final class ObservationCollector {
             }
         } else if (cle.startsWith("cobblemon.status.") && cle.endsWith(".hurt")) {
             if (surDefenseur) {
+                cr.agiOuBlesseApres = true;   // vivant après son coup
                 if (cle.contains("burn")) cr.correctionPv -= 6.25;
                 else if (cle.contains("poison") && cr.defenseur.getStatut() == Pokemon.Statut.POISON) cr.correctionPv -= 12.5;
                 else cr.invalide = true;
@@ -2065,6 +2079,7 @@ public final class ObservationCollector {
             }
         } else if (cle.startsWith("cobblemon.status.") && cle.endsWith(".hurt")) {
             if (surLui) {
+                cd.agiOuBlesseApres = true;   // vivant après mon coup
                 if (cle.contains("burn")) cd.correctionPv -= 6.25;
                 else if (cle.contains("poison") && cd.defenseurBase.getStatut() == Pokemon.Statut.POISON) cd.correctionPv -= 12.5;
                 else figerOuInvalider(cd);
@@ -3214,6 +3229,13 @@ public final class ObservationCollector {
             // Bandeau, Lunettes ou Orbe Vie encore possibles : l'écart peut venir de l'objet
             boolean objetSur = OBJETS_CONFIRMES.containsKey(cr.especeAttaquant) || OBJETS_RETIRES.contains(cr.especeAttaquant)
                 || (OBJETS_CHOIX_EXCLUS.contains(cr.especeAttaquant) && ORBE_VIE_EXCLUE.contains(cr.especeAttaquant));
+            // Choix pas encore exclu mais presque jamais joué sur cette espèce :
+            // ce sont ses EV. Combat du 26/12 : Corvaillus, trois Rapace à
+            // 31-35 % pour 23-27 % prévus, rien d'appris (une seule attaque vue).
+            if (!objetSur && ORBE_VIE_EXCLUE.contains(cr.especeAttaquant)) {
+                double usage = SmogonDataLoader.fractionObjet(cr.especeAttaquant, physique ? "choiceband" : "choicespecs");
+                objetSur = usage >= 0 && usage < 0.05;
+            }
             // Objet perdu depuis (Sabotage) : il faut l'avoir bien supposé au moment du coup
             if (objetSur && OBJETS_RETIRES.contains(cr.especeAttaquant) && estime.getObjet() != null
                     && !estime.getObjet().equals(OBJETS_PERDUS_CONNUS.get(cr.especeAttaquant))) objetSur = false;
