@@ -1,6 +1,6 @@
 // Copie fidèle de TropiHunterBoard 1.3.8 (commit 3bd121b)
 // https://github.com/PiikaPops/TropiHunterBoard — Copyright (c) PiikaPops, Licence MIT.
-// Seules modifications : package, logger, enregistrement dans TropiCalcClient.
+// Modifications : package, logger, enregistrement dans TropiCalcClient, écran de défi d'arène.
 package com.tropimon.tropicalc.pvp
 
 import com.cobblemon.mod.common.api.pokemon.PokemonSpecies
@@ -70,6 +70,10 @@ object PvpDetector {
 
     fun register() {
         ScreenEvents.AFTER_INIT.register afterInit@{ _, screen, _, _ ->
+            if (estEcranArene(screen)) {
+                lireEquipeArene(screen)
+                return@afterInit
+            }
             if (screen !is HandledScreen<*>) return@afterInit
             val title = screen.title.string
             if (!isChallenge(title) && !isRanked(title)) return@afterInit
@@ -114,6 +118,7 @@ object PvpDetector {
             val detectedPlayer   = scanColumn(playerSlots)
             val detectedOpponent = scanColumn(opponentSlots)
 
+            equipeArene = false
             playerTeam.clear();   playerTeam.addAll(detectedPlayer)
             opponentTeam.clear(); opponentTeam.addAll(detectedOpponent)
 
@@ -126,6 +131,74 @@ object PvpDetector {
         } catch (e: Exception) {
             com.tropimon.tropicalc.TropiCalcClient.LOGGER.warn("[PvP] Scan error: ${e.message}", e)
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Défi d'arène (badge, maîtrise, titre) : écran du client Tropimon
+    // -------------------------------------------------------------------------
+    // GymBattleScreen n'est pas un coffre : il garde les données du serveur
+    // dans "informations", avec opponentParty (liste de PokemonPreview :
+    // species, aspects, level, nickname). Lu par réflexion : pas de dépendance
+    // au client Tropimon, et un changement chez eux ne casse que cette lecture.
+
+    /** L'équipe retenue vient d'un défi d'arène (peut-être refusé depuis). */
+    private var equipeArene = false
+
+    private fun estEcranArene(screen: Any): Boolean {
+        val nom = screen.javaClass.name
+        return nom.startsWith("fr.erusel.tropimodclient.") && nom.contains(".gui.battle.")
+    }
+
+    private fun lireEquipeArene(screen: Any) {
+        if (!ModConfig.pvpOverlayEnabled) return
+        try {
+            val informations = champ(screen, "informations") ?: return
+            val equipe = informations.javaClass.getMethod("getOpponentParty").invoke(informations) as? List<*> ?: return
+            val lus = equipe.filterNotNull().mapNotNull { apercu ->
+                val espece  = lire(apercu, "species")?.toString() ?: return@mapNotNull null
+                val aspects = (lire(apercu, "aspects") as? Collection<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+                resolveSpeciesId(espece.substringAfter(':'))?.let { PvpPokemon(it, aspects) }
+            }
+            if (lus.isEmpty()) return
+            playerTeam.clear()   // la mienne est lue dans le combat
+            opponentTeam.clear(); opponentTeam.addAll(lus)
+            equipeArene = true
+            pvpSessionActive = true
+            com.tropimon.tropicalc.TropiCalcClient.LOGGER.info("[PvP] Arène, équipe adverse (${lus.size}/${equipe.size}): ${lus.map { it.speciesId }}")
+        } catch (e: Exception) {
+            com.tropimon.tropicalc.TropiCalcClient.LOGGER.warn("[PvP] Écran d'arène illisible : $e")
+        }
+    }
+
+    private fun champ(objet: Any, nom: String): Any? {
+        var classe: Class<*>? = objet.javaClass
+        while (classe != null) {
+            val f = classe.declaredFields.firstOrNull { it.name == nom }
+            if (f != null) {
+                f.isAccessible = true
+                return f.get(objet)
+            }
+            classe = classe.superclass
+        }
+        return null
+    }
+
+    private fun lire(objet: Any, methode: String): Any? = objet.javaClass.getMethod(methode).invoke(objet)
+
+    /**
+     * Défi refusé ou annulé, puis un autre combat (sauvage...) : le Pokémon en
+     * face n'est pas dans l'équipe retenue, on l'oublie.
+     */
+    fun verifierEquipeArene(especeActive: String) {
+        if (!equipeArene || opponentTeam.isEmpty()) return
+        val id = especeActive.lowercase().filter { it.isLetterOrDigit() }
+        if (opponentTeam.none { it.speciesId.filter { c -> c.isLetterOrDigit() } == id }) {
+            com.tropimon.tropicalc.TropiCalcClient.LOGGER.info("[PvP] $especeActive hors de l'équipe d'arène retenue : oubliée")
+            clearTeam()
+        }
+        // Vérifié une seule fois, sur son premier Pokémon : un Métamorph
+        // transformé porterait ensuite l'espèce copiée
+        equipeArene = false
     }
 
     // -------------------------------------------------------------------------
@@ -231,6 +304,7 @@ object PvpDetector {
     fun clearTeam() {
         playerTeam.clear()
         opponentTeam.clear()
+        equipeArene = false
         pvpSessionActive = false
     }
 }

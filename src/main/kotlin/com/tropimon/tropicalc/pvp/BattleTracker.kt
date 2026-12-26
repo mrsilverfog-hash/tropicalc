@@ -1,6 +1,6 @@
 // Copie fidèle de TropiHunterBoard 1.3.8 (commit 3bd121b)
 // https://github.com/PiikaPops/TropiHunterBoard — Copyright (c) PiikaPops, Licence MIT.
-// Seules modifications : package, logger, enregistrement dans TropiCalcClient.
+// Modifications : package, logger, enregistrement dans TropiCalcClient.
 package com.tropimon.tropicalc.pvp
 
 import com.cobblemon.mod.common.api.pokemon.PokemonSpecies
@@ -123,6 +123,7 @@ object BattleTracker {
                 for (active in actor.activePokemon) {
                     val bp  = active.battlePokemon ?: continue
                     val key = bp.properties.species?.lowercase() ?: continue
+                    PvpDetector.verifierEquipeArene(key)
                     val hp  = calcHpPercent(bp)
                     opponentHpMap[key]   = hp
                     opponentFainted[key] = hp <= 0f

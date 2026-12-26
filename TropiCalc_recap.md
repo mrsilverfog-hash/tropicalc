@@ -94,6 +94,7 @@ Casque Brut/Épine de Fer/Peau Dure : coût affiché par attaque de contact, mul
 
 ## 8. Panneaux d'équipe PvP
 Portage TropiHunterBoard 1.3.8 (MIT, PiikaPops). Lit les mêmes structures centrales que §3 — profite automatiquement de toute nouvelle confirmation. Limite cosmétique connue : la ligne "types" ne reflète pas la Téracristallisation.
+Équipe adverse lue sur l'écran de sélection : coffres du serveur (« Select your Lead Pokemon », « Sélection de l'équipe »), et défi d'arène (badge, maîtrise, titre), un écran du client Tropimon (`GymBattleScreen`, champ `informations.opponentParty`) lu par réflexion. Si son premier Pokémon n'est pas dans l'équipe retenue (défi refusé, puis autre combat), elle est oubliée. Trace dans `logs/latest.log` : « [PvP] Arène, équipe adverse ».
 
 ---
 
