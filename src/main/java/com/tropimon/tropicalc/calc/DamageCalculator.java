@@ -559,8 +559,13 @@ public class DamageCalculator {
             }
             case "knockoff" -> {
                 // Sabotage : x1.5 si le défenseur tient un objet
-                if (defenseur.getObjet() != null) ctx.puissance(ModifierContext.ORDRE_CAPACITE, 6144);
+                // (un Cristal Z ne se retire pas : pas de bonus)
+                if (defenseur.getObjet() != null && !"Cristal Z".equals(defenseur.getObjet())) {
+                    ctx.puissance(ModifierContext.ORDRE_CAPACITE, 6144);
+                }
             }
+            // Lame Sainte, Attrition, Dark Lariat : ignorent les boosts de défense
+            case "sacredsword", "chipaway", "darkestlariat" -> ctx.ignorerStagesDefenseur = true;
             case "ragefist" -> {
                 // Poing de Colère : +50 par capacité offensive réellement
                 // subie (max 6, plafond 350) - le compteur ne reset jamais

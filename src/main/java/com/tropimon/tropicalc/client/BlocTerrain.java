@@ -152,7 +152,10 @@ final class BlocTerrain {
             l.add(new Pastille(I_VENT, "Vent Arrière", FieldTracker.dureeVentArriere(joueur), avantage[0], avantage[1], List.of()));
         }
         if (joueur ? FieldTracker.joueurAUnClone() : FieldTracker.adversaireAUnClone()) {
-            l.add(new Pastille(I_CLONE, "Clone", null, avantage[0], avantage[1], List.of()));
+            var reste = FieldTracker.getResteClone(joueur);
+            String nom = reste.estNeuf() ? "Clone"
+                : "Clone ~" + Math.max(1, Math.round(50 * (reste.getBas() + reste.getHaut()))) + " %";
+            l.add(new Pastille(I_CLONE, nom, null, avantage[0], avantage[1], List.of()));
         }
         if (joueur ? FieldTracker.isStealthRockJoueur() : FieldTracker.isStealthRockAdversaire()) {
             l.add(new Pastille(I_ROC, "Pièges de Roc", null, piege[0], piege[1], List.of()));

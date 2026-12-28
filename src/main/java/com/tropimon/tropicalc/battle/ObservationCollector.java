@@ -1120,6 +1120,8 @@ public final class ObservationCollector {
         boolean pvStableAuCoup;     // sa barre de PV était immobile à ce moment
         long coupPrecedentMs;       // mon coup du même tour avant l'impact de Prescience
         boolean pvAvantDouteux;     // un effet sur ses PV venait d'arriver, pas encore appliqué
+        boolean objetPerdu;         // le jeu a annoncé la perte de son objet
+        boolean attaquantTombe;     // mon Pokémon est tombé ce tour : Sabotage ne retire alors rien
         boolean morphing;           // un des deux transformé AU MOMENT du coup
     }
     private static CoupDonne coupDonne = null;
@@ -1641,6 +1643,9 @@ public final class ObservationCollector {
             joueurBloqueCeTour = true;
         }
         suivreCoupDonne(cle, args);
+        if (cle.equals("cobblemon.battle.activate.substitute") && args.length > 0) {
+            entamerClone(determinerAttaquant(MoveUseTracker.extraireProprietaire(args[0])));
+        }
         CoupRecu cr = coupRecu;
         if (cr == null) return;
         Boolean surMoi = args.length > 0
@@ -1702,6 +1707,54 @@ public final class ObservationCollector {
             // Le Pokémon touché quitte le terrain : on ne pourra pas relire ses PV.
             if (!cr.ko) cr.invalide = true;
         }
+    }
+
+    /**
+     * Un Clone vient d'encaisser un coup sans casser : on lui retire les dégâts
+     * calculés. Capacité à plusieurs coups : le jeu l'annonce à chaque coup.
+     */
+    private static void entamerClone(Boolean cloneAdverse) {
+        if (cloneAdverse == null) return;
+        double min = 0, max = 1;   // coup inconnu : tout est possible
+        try {
+            Pokemon att = null, def = null;
+            String id = null;
+            com.tropimon.tropicalc.calc.Field etat = null;
+            boolean crit = false;
+            if (cloneAdverse && coupDonne != null && coupDonne.clone) {
+                att = coupDonne.attaquant;
+                def = coupDonne.defenseurEstime;
+                id = coupDonne.idCoup;
+                etat = coupDonne.etat;
+                crit = coupDonne.crit;
+            } else if (!cloneAdverse && coupRecu != null && coupRecu.clone) {
+                att = coupRecu.attaquantEstime;
+                def = coupRecu.defenseur;
+                id = coupRecu.idCoup;
+                etat = coupRecu.etat;
+                crit = coupRecu.crit;
+                if (att != null) {
+                    att.setStage(Stat.ATTAQUE, coupRecu.stageAtk);
+                    att.setStage(Stat.ATTAQUE_SPE, coupRecu.stageAtkSpe);
+                }
+            }
+            MoveTemplate t = id == null ? null : Moves.INSTANCE.getByName(id);
+            com.tropimon.tropicalc.calc.Move capacite = t == null ? null : convertirCapacite(t);
+            if (att != null && def != null && capacite != null && !capacite.estCapaciteDeStatut()) {
+                int[][] m = DamageCalculator.matriceCoups(att, def, capacite, etat,
+                    cloneAdverse ? etat.getEcransAdversaire() : etat.getEcransJoueur(), crit, 1);
+                if (m != null) {
+                    double pvClone = Math.max(1, def.getPvMax() / 4);
+                    min = java.util.Arrays.stream(m[0]).min().orElse(0) / pvClone;
+                    max = java.util.Arrays.stream(m[0]).max().orElse(0) / pvClone;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        var reste = FieldTracker.getResteClone(!cloneAdverse);
+        reste.entamer(min, max);
+        MessageDebugLogger.analyse(String.format(java.util.Locale.ROOT, "CLONE %s : encaisse %.0f-%.0f %%, reste %.0f-%.0f %%",
+            cloneAdverse ? "adverse" : "à moi", 100 * min, 100 * max, 100 * reste.getBas(), 100 * reste.getHaut()));
     }
 
     private static void photographierCoupDonne(String idCoup, String especeDef) {
@@ -2046,6 +2099,11 @@ public final class ObservationCollector {
             cd.agiOuBlesseApres = true;
         }
         if (surLui && !cd.impactPrescience && talentQuiAbsorbe(cle, args)) cd.bloque = true;
+        if (surLui && cle.startsWith("cobblemon.battle.enditem.")) cd.objetPerdu = true;
+        if (cle.equals("cobblemon.battle.fainted") && args.length > 0
+                && Boolean.FALSE.equals(determinerAttaquant(MoveUseTracker.extraireProprietaire(args[0])))) {
+            cd.attaquantTombe = true;
+        }
         if (cle.equals("cobblemon.battle.crit")) {
             // Prescience : frappe en fin de tour, plus aucune capacité après
             if (cd.impactPrescience || !dernierCoupEstAdverse) cd.crit = true;
@@ -2161,6 +2219,18 @@ public final class ObservationCollector {
                 if (capacite != null && !capacite.estCapaciteDeStatut()) {
                     Pokemon def = cd.defenseurEstime != null ? cd.defenseurEstime
                         : construireAdversaireEstime(cd.defenseurBase);
+                    // Sabotage sans objet perdu : Méga-Gemme, Cristal Z ou rien,
+                    // donc pas de bonus x1,5. Cizayox du 27/12 (23,8 % pour
+                    // 33-39 %) et Carchacrok du 28/12 (91,7 % pour 131-155 %)
+                    // étaient crus bien plus résistants qu'en réalité.
+                    if ("knockoff".equals(cd.idCoup) && def.getObjet() != null && !cd.objetPerdu && !cd.ko
+                            && !cd.attaquantTombe && perte >= 0.5
+                            && !OBJETS_CONFIRMES.containsKey(def.getEspece())
+                            && !talentsBrutsPossibles(cd.defenseurBase).contains("stickyhold")) {
+                        log.append(" (Sabotage n'a rien retiré : Méga-Gemme, Cristal Z ou aucun objet)");
+                        def.setObjet(null);
+                        OBJETS_RETIRES.add(def.getEspece());
+                    }
                     DamageCalculator.Resultat r = DamageCalculator.calculer(
                         cd.attaquant, def, capacite, cd.etat, cd.etat.getEcransAdversaire(), cd.crit);
                     boolean physique = capacite.getCategorie() == com.tropimon.tropicalc.calc.Move.Categorie.PHYSIQUE;

@@ -69,6 +69,13 @@ Ces confirmations priment sur les heuristiques et sur le scouting d'un combat pr
 
 ---
 
+## 4 bis. Clone entamé, Sabotage sans objet
+
+- **Clone** (`calc/ResteClone`, `FieldTracker.getResteClone`) : le jeu annonce « activate.substitute » quand le Clone encaisse sans casser, sans dire combien. Les dégâts calculés sont retirés (fourchette), le HUD compare chaque attaque à ce qu'il en reste. Log : « CLONE adverse : encaisse 30-36 %, reste 64-70 % ».
+- **Sabotage** : si aucun objet n'est annoncé perdu et que les deux Pokémon tiennent, la cible n'a rien de retirable (Méga-Gemme, Cristal Z ou rien) : mesure refaite sans le bonus x1,5, objet considéré comme absent.
+
+---
+
 ## 5. Recul par contact
 Casque Brut/Épine de Fer/Peau Dure : coût affiché par attaque de contact, multiplié par le nombre de coups.
 

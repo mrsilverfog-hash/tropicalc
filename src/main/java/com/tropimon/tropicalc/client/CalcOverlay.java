@@ -429,7 +429,7 @@ public final class CalcOverlay implements HudRenderCallback {
             int couleur = COULEUR_TEXTE;
             String texteReste = null;
             int couleurReste = COULEUR_REVELE;
-            String texteCloneMoi = cloneEnFace ? texteClone(joueur, adversaire, capacite, r) : null;
+            String texteCloneMoi = cloneEnFace ? texteClone(joueur, adversaire, capacite, r, false) : null;
             if (r.immunise) {
                 ligne = nom + " : immunisé";
             } else {
@@ -611,7 +611,7 @@ public final class CalcOverlay implements HudRenderCallback {
                         }
                         if (r.koGaranti) couleur = COULEUR_KO;
                         else if (r.koPossible && !estRevele) couleur = 0xFFAA00;
-                        if (FieldTracker.joueurAUnClone()) suffixeClone = texteClone(adversaire, joueur, capaciteAdv, r);
+                        if (FieldTracker.joueurAUnClone()) suffixeClone = texteClone(adversaire, joueur, capaciteAdv, r, true);
 
                         // Prise de Bec / Branchicrok : double puissance si
                         // l'adversaire attaque avant moi. Affiche les DEUX
@@ -1037,18 +1037,23 @@ public final class CalcOverlay implements HudRenderCallback {
      * Le Clone a 1/4 des PV max du défenseur.
      */
     private static String texteClone(Pokemon attaquant, Pokemon defenseur,
-                                     com.tropimon.tropicalc.calc.Move capacite, DamageCalculator.Resultat r) {
+                                     com.tropimon.tropicalc.calc.Move capacite, DamageCalculator.Resultat r,
+                                     boolean cloneDuJoueur) {
         if (r == null || r.immunise || r.degatsParRoll == null || r.degatsParRoll.length == 0) return null;
         if (traverseClone(attaquant, capacite.getNom())) return " (traverse le clone)";
         int pvClone = Math.max(1, defenseur.getPvMax() / 4);
-        int casse = 0;
-        for (int d : r.degatsParRoll) if (d >= pvClone) casse++;
-        if (casse == r.degatsParRoll.length) return " (casse le clone)";
-        if (casse == 0) {
-            return String.format(" (clone tient : %d-%d %% du clone)",
+        // Clone déjà touché : comparé à ce qu'il en reste, pas à un Clone neuf
+        // (Drascore du 28/12 : trois coups pour le casser, toujours « tient »)
+        var reste = FieldTracker.getResteClone(cloneDuJoueur);
+        double chance = reste.chanceDeCasser(r.degatsParRoll, pvClone);
+        if (chance > 0.9999) return " (casse le clone)";
+        if (chance < 0.0001) {
+            String degats = String.format(" (clone tient : %d-%d %%",
                 Math.round(100.0 * r.degatsMin / pvClone), Math.round(100.0 * r.degatsMax / pvClone));
+            return reste.estNeuf() ? degats + " du clone)"
+                : degats + String.format(", reste %d-%d %%)", Math.round(100 * reste.getBas()), Math.round(100 * reste.getHaut()));
         }
-        return String.format(" (casse le clone : %d %% de chance)", Math.round(100.0 * casse / r.degatsParRoll.length));
+        return String.format(" (casse le clone : %d %% de chance)", Math.max(1, Math.min(99, Math.round(100 * chance))));
     }
 
     private static String ligneHypotheseObjet(Pokemon adversaire, Pokemon joueur,

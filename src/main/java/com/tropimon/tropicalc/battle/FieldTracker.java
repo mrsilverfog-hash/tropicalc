@@ -78,6 +78,13 @@ public final class FieldTracker {
     private static int futureSightJoueurTours = 0;      // va me toucher
     private static int futureSightAdversaireTours = 0;  // va toucher l'adversaire
 
+    private static final com.tropimon.tropicalc.calc.ResteClone RESTE_CLONE_JOUEUR = new com.tropimon.tropicalc.calc.ResteClone();
+    private static final com.tropimon.tropicalc.calc.ResteClone RESTE_CLONE_ADVERSAIRE = new com.tropimon.tropicalc.calc.ResteClone();
+
+    /** Ce qu'il reste de mon Clone ou du sien. */
+    public static com.tropimon.tropicalc.calc.ResteClone getResteClone(boolean joueur) {
+        return joueur ? RESTE_CLONE_JOUEUR : RESTE_CLONE_ADVERSAIRE;
+    }
     public static boolean joueurAUnClone() { return substituteJoueur; }
     public static boolean adversaireAUnClone() { return substituteAdversaire; }
     public static int getFutureSightJoueurTours() { return futureSightJoueurTours; }
@@ -356,6 +363,7 @@ public final class FieldTracker {
             if (estAdversaire == null) return;
             boolean actif = cle.endsWith("start.substitute");
             if (estAdversaire) substituteAdversaire = actif; else substituteJoueur = actif;
+            if (actif) getResteClone(!estAdversaire).neuf();
             return;
         }
 
